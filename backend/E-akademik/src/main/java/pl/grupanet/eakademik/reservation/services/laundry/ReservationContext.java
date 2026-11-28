@@ -7,6 +7,7 @@ import org.commons.time.TimeSlot;
 import org.commons.users.ResidentId;
 import pl.grupanet.eakademik.dormitory.DormitorySpecification;
 import pl.grupanet.eakademik.dormitory.repositories.DormitoryRepository;
+import pl.grupanet.eakademik.dormitory.slots.ChooseSlotsCalculator;
 import pl.grupanet.eakademik.dormitory.slots.SlotsCalculator;
 import pl.grupanet.eakademik.reservation.ReservationId;
 import pl.grupanet.eakademik.user.UserProfileRepository;
@@ -34,9 +35,12 @@ class ReservationContext {
         ResidentDto residentDto = userProfileRepository.findByResidentId(residentId);
 
         DormitorySpecification dormitorySpecification = dormitoryRepository.get(residentDto.dormitoryId());
-        SlotsCalculator slotsCalculator = dormitorySpecification.slotsRoomSpecification()
-                .getCalculatorByRoomName(roomNumber)
-                .choose(reservationDate);
+        ChooseSlotsCalculator chooser = dormitorySpecification.slotsRoomSpecification()
+                .getCalculatorByRoomName(roomNumber);
+        if (chooser == null) {
+            throw new IllegalArgumentException("Room not found: " + roomNumber);
+        }
+        SlotsCalculator slotsCalculator = chooser.choose(reservationDate);
         TimeSlot timeSlot = slotsCalculator.calculateSlotHoursById(slotNumber);
 
         ReservationId reservationId = new ReservationId(residentDto.dormitoryId(), roomNumber, slotNumber);
