@@ -9,7 +9,6 @@ import org.commons.users.ResidentId;
 import org.commons.users.StaffId;
 import pl.grupanet.eakademik.dormitory.DormitorySpecification;
 import pl.grupanet.eakademik.dormitory.repositories.DormitoryRepository;
-import pl.grupanet.eakademik.dormitory.slots.ChooseSlotsCalculator;
 import pl.grupanet.eakademik.dormitory.slots.SlotsCalculator;
 import pl.grupanet.eakademik.dormitory.slots.SlotsRoomSpecification;
 import pl.grupanet.eakademik.reservation.LaundryReservationRepository;
@@ -26,6 +25,7 @@ import pl.grupanet.eakademik.user.dto.StaffDto;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 class AppLaundryReservationService implements LaundryReservationService {
@@ -108,12 +108,9 @@ class AppLaundryReservationService implements LaundryReservationService {
                                                          LocalDateTime reservationDate,
                                                          RoomNumber roomNumber,
                                                          List<ReservationStatus> statuses) {
-        ChooseSlotsCalculator chooser = specification.slotsRoomSpecification()
-                .getCalculatorByRoomName(roomNumber);
-        if (chooser == null) {
-            throw new IllegalArgumentException("Room not found: " + roomNumber);
-        }
-        SlotsCalculator slotsCalculator = chooser.choose(reservationDate);
+        SlotsCalculator slotsCalculator = specification.slotsRoomSpecification()
+                .getCalculatorByRoomName(roomNumber)
+                .choose(reservationDate);
 
         return getTermSnapshots(
                 slotsCalculator,
@@ -133,42 +130,27 @@ class AppLaundryReservationService implements LaundryReservationService {
                                                   @NonNull List<SlotNumber> slotNumbers,
                                                   @NonNull List<ReservationStatus> statuses,
                                                   @NonNull LocalDate reservationDate) {
-        if (statuses.isEmpty() || slotNumbers.isEmpty()) {
-            return List.of();
-        }
-
         DormitoryId dormitoryId = userData.dormitoryId();
-        // OPEN terms are synthesized from absent DB rows, so query all persisted statuses to avoid false OPENs.
-        List<ReservationStatus> dbStatuses = statuses.contains(ReservationStatus.OPEN)
-                ? List.of(ReservationStatus.RESERVED, ReservationStatus.ACCEPTED)
-                : statuses;
-
         List<TermSnapshot> termSnapshots = laundryReservationRepository.findAllTermsForSlotAndDate(
                 dormitoryId,
                 slotNumbers,
-                dbStatuses,
+                statuses,
                 List.of(reservationDate)
         );
 
-        Map<ReservationId, List<TermSnapshot>> termSnapshotsById = termSnapshots.stream()
-                .collect(Collectors.groupingBy(TermSnapshot::id));
+        Map<ReservationId, TermSnapshot> termSnapshotMap = termSnapshots.stream()
+                .collect(Collectors.toMap(TermSnapshot::id, Function.identity(), (first, second) -> first));
 
         List<TermSnapshot> visibleSnapshots = new ArrayList<>();
         for (SlotNumber slotId : slotNumbers) {
             ReservationId expectedId = new ReservationId(dormitoryId, roomNumber, slotId);
-            List<TermSnapshot> slotSnapshots = termSnapshotsById.get(expectedId);
+            TermSnapshot termSnapshot = termSnapshotMap.getOrDefault(
+                    expectedId,
+                    TermSnapshot.createOpenTerm(expectedId, reservationDate)
+            );
 
-            if (slotSnapshots == null || slotSnapshots.isEmpty()) {
-                if (statuses.contains(ReservationStatus.OPEN)) {
-                    visibleSnapshots.add(TermSnapshot.createOpenTerm(expectedId, reservationDate));
-                }
-                continue;
-            }
-
-            for (TermSnapshot termSnapshot : slotSnapshots) {
-                if (statuses.contains(termSnapshot.status()) && isVisibleForUser(termSnapshot, finderUUID, userData.isStaff())) {
-                    visibleSnapshots.add(termSnapshot);
-                }
+            if (statuses.contains(termSnapshot.status()) && isVisibleForUser(termSnapshot, finderUUID, userData.isStaff())) {
+                visibleSnapshots.add(termSnapshot);
             }
         }
 
@@ -242,7 +224,6 @@ class AppLaundryReservationService implements LaundryReservationService {
                 residentUUID, reservationDate, roomToReserveId, slotNumberId
         );
         StaffDto staffDto = userProfileRepository.findByStaffId(new StaffId(staffUUID));
-        ensureSameDormitory(staffDto, context.residentDto());
 
         TermSnapshot termSnapshot = laundryReservationRepository.accept(
                 context.reservationId(),
@@ -261,7 +242,6 @@ class AppLaundryReservationService implements LaundryReservationService {
                 residentUUID, reservationDate, roomToReserveId, slotNumberId
         );
         StaffDto staffDto = userProfileRepository.findByStaffId(new StaffId(staffUUID));
-        ensureSameDormitory(staffDto, context.residentDto());
 
         TermSnapshot termSnapshot = laundryReservationRepository.cancelByStaff(
                 context.reservationId(),
@@ -271,12 +251,6 @@ class AppLaundryReservationService implements LaundryReservationService {
         );
 
         return toDto(termSnapshot, context.timeSlot(), context.residentDto(), staffDto);
-    }
-
-    private void ensureSameDormitory(StaffDto staffDto, ResidentDto residentDto) {
-        if (!staffDto.dormitoryId().equals(residentDto.dormitoryId())) {
-            throw new IllegalArgumentException("Staff and resident belong to different dormitories");
-        }
     }
 
     @Override

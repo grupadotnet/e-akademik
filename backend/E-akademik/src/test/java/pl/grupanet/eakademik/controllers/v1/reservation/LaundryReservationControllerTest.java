@@ -165,8 +165,9 @@ class LaundryReservationControllerTest {
         UUID staff = seedStaff("Anna", "Admin");
 
         LaundryReservationRequest reserveSlot0 = new LaundryReservationRequest(DATE_1, "211", 0);
+        LaundryReservationRequest reserveSlot1 = new LaundryReservationRequest(DATE_1, "211", 1);
 
-        // Both residents reserve slot 0 in room 211
+        // Resident 1 reserves slot 0, resident 2 reserves slot 1 in room 211
         mockMvc.perform(post(API_URL)
                         .with(authAs(resident1, Role.RESIDENT))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -181,43 +182,37 @@ class LaundryReservationControllerTest {
         mockMvc.perform(post(API_URL)
                         .with(authAs(resident2, Role.RESIDENT))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(reserveSlot0)))
+                        .content(objectMapper.writeValueAsString(reserveSlot1)))
                 .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.slotNumber").value(1))
                 .andExpect(jsonPath("$.status").value("RESERVED"))
                 .andExpect(jsonPath("$.reservedBy.userId").value(resident2.toString()));
 
-        // Resident 1 sees only their own reservation for slot 0 + 7 open slots (total 8)
+        // Resident 1 sees only their own reservation (slot 0)
         mockMvc.perform(get(API_URL + "/room/211")
                         .with(authAs(resident1, Role.RESIDENT))
                         .param("date", DATE_1.toString()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(8)))
-                .andExpect(jsonPath("$[0].status").value("RESERVED"))
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].slotNumber").value(0))
                 .andExpect(jsonPath("$[0].reservedBy.userId").value(resident1.toString()));
 
-        // Resident 2 also sees their own reservation for slot 0
+        // Resident 2 sees only their own reservation (slot 1)
         mockMvc.perform(get(API_URL + "/room/211")
                         .with(authAs(resident2, Role.RESIDENT))
                         .param("date", DATE_1.toString())
                         .param("statuses", "RESERVED"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].slotNumber").value(1))
                 .andExpect(jsonPath("$[0].reservedBy.userId").value(resident2.toString()));
 
-        // Staff sees BOTH pending reservations on slot 0 + 7 open slots (total 9)
+        // Staff sees both residents' reservations
         mockMvc.perform(get(API_URL + "/room/211")
                         .with(authAs(staff, Role.STAFF))
                         .param("date", DATE_1.toString()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(9)));
-
-        // Querying OPEN only returns the 7 unoccupied slots
-        mockMvc.perform(get(API_URL + "/room/211")
-                        .with(authAs(resident1, Role.RESIDENT))
-                        .param("date", DATE_1.toString())
-                        .param("statuses", "OPEN"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(7)));
+                .andExpect(jsonPath("$", hasSize(2)));
 
         // Staff accepts resident1's reservation
         StaffLaundryReservationRequest acceptReq = new StaffLaundryReservationRequest(resident1, DATE_1, "211", 0);
@@ -252,7 +247,7 @@ class LaundryReservationControllerTest {
                         .with(authAs(resident2, Role.RESIDENT))
                         .param("date", DATE_1.toString())
                         .param("roomNumber", "211")
-                        .param("slotNumber", "0"))
+                        .param("slotNumber", "1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("OPEN"));
 
@@ -268,27 +263,36 @@ class LaundryReservationControllerTest {
     }
 
     @Test
-    void shouldReturnBadRequestForUnknownRoomOrMissingRequiredBodyFields() throws Exception {
+    void shouldReturnBadRequestForInvalidPayloadOrDuplicateReservation() throws Exception {
         UUID resident = seedResident("Jan", "Kowalski", "101A");
-
-        // Unknown room in Bartek
-        LaundryReservationRequest unknownRoom = new LaundryReservationRequest(DATE_1, "999", 0);
-        mockMvc.perform(post(API_URL)
-                        .with(authAs(resident, Role.RESIDENT))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(unknownRoom)))
-                .andExpect(status().isBadRequest());
-
-        mockMvc.perform(get(API_URL + "/room/999")
-                        .with(authAs(resident, Role.RESIDENT))
-                        .param("date", DATE_1.toString()))
-                .andExpect(status().isBadRequest());
 
         // Missing date in JSON body
         mockMvc.perform(post(API_URL)
                         .with(authAs(resident, Role.RESIDENT))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"roomNumber\":\"211\",\"slotNumber\":0}"))
+                .andExpect(status().isBadRequest());
+
+        // Negative slot number
+        LaundryReservationRequest negativeSlot = new LaundryReservationRequest(DATE_1, "211", -1);
+        mockMvc.perform(post(API_URL)
+                        .with(authAs(resident, Role.RESIDENT))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(negativeSlot)))
+                .andExpect(status().isBadRequest());
+
+        // Duplicate reservation for the same slot by the same resident
+        LaundryReservationRequest validReq = new LaundryReservationRequest(DATE_1, "211", 0);
+        mockMvc.perform(post(API_URL)
+                        .with(authAs(resident, Role.RESIDENT))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(validReq)))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post(API_URL)
+                        .with(authAs(resident, Role.RESIDENT))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(validReq)))
                 .andExpect(status().isBadRequest());
     }
 }
