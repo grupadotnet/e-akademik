@@ -1,0 +1,298 @@
+package pl.grupanet.eakademik.controllers.v1.reservation;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.commons.DormitoryId;
+import org.commons.Name;
+import org.commons.Role;
+import org.commons.RoomNumber;
+import org.commons.users.ResidentId;
+import org.commons.users.StaffId;
+import org.commons.users.UserId;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.annotation.Transactional;
+import pl.grupanet.eakademik.controllers.ApiVersions;
+import pl.grupanet.eakademik.dormitory.spec.pk.UniversityNames;
+import pl.grupanet.eakademik.user.UserProfileRepository;
+import pl.grupanet.eakademik.user.dto.ResidentDto;
+import pl.grupanet.eakademik.user.dto.StaffDto;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+
+import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@Transactional
+class LaundryReservationControllerTest {
+
+    private static final String API_URL = ApiVersions.V1.getPath() + "reservations/laundry";
+    private static final DormitoryId BARTEK =
+            new DormitoryId(UniversityNames.POLITECHNIKA_KRAKOWSKA, new Name("Ds-3 Bartek"));
+    private static final LocalDate DATE_1 = LocalDate.of(2026, 11, 28);
+    private static final LocalDate DATE_2 = LocalDate.of(2026, 11, 29);
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    private UserProfileRepository userProfileRepository;
+
+    private RequestPostProcessor authAs(UUID uuid, Role role) {
+        return authentication(new UsernamePasswordAuthenticationToken(
+                new UserId(uuid),
+                null,
+                List.of(new SimpleGrantedAuthority("ROLE_" + role.name()))
+        ));
+    }
+
+    private UUID seedResident(String name, String surname, String room) {
+        UUID id = UUID.randomUUID();
+        userProfileRepository.registerResident(new ResidentDto(
+                new ResidentId(id),
+                new Name(name),
+                new Name(surname),
+                BARTEK,
+                new RoomNumber(room)
+        ));
+        return id;
+    }
+
+    private UUID seedStaff(String name, String surname) {
+        UUID id = UUID.randomUUID();
+        userProfileRepository.registerStaff(new StaffDto(
+                new StaffId(id),
+                new Name(name),
+                new Name(surname),
+                BARTEK
+        ));
+        return id;
+    }
+
+    @Test
+    void shouldForbidAnonymousAccessToReservationEndpoints() throws Exception {
+        LaundryReservationRequest request = new LaundryReservationRequest(DATE_1, "211", 0);
+
+        mockMvc.perform(post(API_URL)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get(API_URL + "/room/211").param("date", DATE_1.toString()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void shouldEnforceRoleRestrictionsOnAllMutationAndQueryEndpoints() throws Exception {
+        UUID residentId = seedResident("Jan", "Kowalski", "101A");
+        UUID staffId = seedStaff("Anna", "Nowak");
+        UUID adminId = UUID.randomUUID();
+
+        LaundryReservationRequest reserveReq = new LaundryReservationRequest(DATE_1, "211", 0);
+        StaffLaundryReservationRequest acceptReq = new StaffLaundryReservationRequest(residentId, DATE_1, "211", 0);
+
+        // STAFF and ADMIN cannot reserve
+        mockMvc.perform(post(API_URL)
+                        .with(authAs(staffId, Role.STAFF))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(reserveReq)))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post(API_URL)
+                        .with(authAs(adminId, Role.ADMIN))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(reserveReq)))
+                .andExpect(status().isForbidden());
+
+        // RESIDENT and ADMIN cannot accept
+        mockMvc.perform(post(API_URL + "/accept")
+                        .with(authAs(residentId, Role.RESIDENT))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(acceptReq)))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post(API_URL + "/accept")
+                        .with(authAs(adminId, Role.ADMIN))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(acceptReq)))
+                .andExpect(status().isForbidden());
+
+        // STAFF cannot cancelByOwner; RESIDENT cannot cancelByStaff
+        mockMvc.perform(delete(API_URL)
+                        .with(authAs(staffId, Role.STAFF))
+                        .param("date", DATE_1.toString())
+                        .param("roomNumber", "211")
+                        .param("slotNumber", "0"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete(API_URL + "/staff")
+                        .with(authAs(residentId, Role.RESIDENT))
+                        .param("residentId", residentId.toString())
+                        .param("date", DATE_1.toString())
+                        .param("roomNumber", "211")
+                        .param("slotNumber", "0"))
+                .andExpect(status().isForbidden());
+
+        // ADMIN cannot query dormitory reservations
+        mockMvc.perform(get(API_URL + "/room/211")
+                        .with(authAs(adminId, Role.ADMIN))
+                        .param("date", DATE_1.toString()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void shouldReserveAcceptAndCancelReservationsWithProperVisibility() throws Exception {
+        UUID resident1 = seedResident("Jan", "Kowalski", "101A");
+        UUID resident2 = seedResident("Piotr", "Nowak", "102B");
+        UUID staff = seedStaff("Anna", "Admin");
+
+        LaundryReservationRequest reserveSlot0 = new LaundryReservationRequest(DATE_1, "211", 0);
+        LaundryReservationRequest reserveSlot1 = new LaundryReservationRequest(DATE_1, "211", 1);
+
+        // Resident 1 reserves slot 0, resident 2 reserves slot 1 in room 211
+        mockMvc.perform(post(API_URL)
+                        .with(authAs(resident1, Role.RESIDENT))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(reserveSlot0)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.reservedRoomNumber").value("211"))
+                .andExpect(jsonPath("$.slotNumber").value(0))
+                .andExpect(jsonPath("$.status").value("RESERVED"))
+                .andExpect(jsonPath("$.reservedBy.userId").value(resident1.toString()))
+                .andExpect(jsonPath("$.approvedBy").doesNotExist());
+
+        mockMvc.perform(post(API_URL)
+                        .with(authAs(resident2, Role.RESIDENT))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(reserveSlot1)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.slotNumber").value(1))
+                .andExpect(jsonPath("$.status").value("RESERVED"))
+                .andExpect(jsonPath("$.reservedBy.userId").value(resident2.toString()));
+
+        // Resident 1 sees only their own reservation (slot 0)
+        mockMvc.perform(get(API_URL + "/room/211")
+                        .with(authAs(resident1, Role.RESIDENT))
+                        .param("date", DATE_1.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].slotNumber").value(0))
+                .andExpect(jsonPath("$[0].reservedBy.userId").value(resident1.toString()));
+
+        // Resident 2 sees only their own reservation (slot 1)
+        mockMvc.perform(get(API_URL + "/room/211")
+                        .with(authAs(resident2, Role.RESIDENT))
+                        .param("date", DATE_1.toString())
+                        .param("statuses", "RESERVED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].slotNumber").value(1))
+                .andExpect(jsonPath("$[0].reservedBy.userId").value(resident2.toString()));
+
+        // Staff sees both residents' reservations
+        mockMvc.perform(get(API_URL + "/room/211")
+                        .with(authAs(staff, Role.STAFF))
+                        .param("date", DATE_1.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)));
+
+        // Staff accepts resident1's reservation
+        StaffLaundryReservationRequest acceptReq = new StaffLaundryReservationRequest(resident1, DATE_1, "211", 0);
+        mockMvc.perform(post(API_URL + "/accept")
+                        .with(authAs(staff, Role.STAFF))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(acceptReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.reservedBy.userId").value(resident1.toString()))
+                .andExpect(jsonPath("$.approvedBy.userId").value(staff.toString()));
+
+        // Query all rooms for a single date and multiple dates
+        mockMvc.perform(get(API_URL + "/rooms")
+                        .with(authAs(staff, Role.STAFF))
+                        .param("date", DATE_1.toString())
+                        .param("statuses", "ACCEPTED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rooms['211']", hasSize(1)))
+                .andExpect(jsonPath("$.rooms['211'][0].status").value("ACCEPTED"));
+
+        mockMvc.perform(get(API_URL)
+                        .with(authAs(staff, Role.STAFF))
+                        .param("dates", DATE_1.toString(), DATE_2.toString())
+                        .param("statuses", "ACCEPTED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dates['" + DATE_1 + "'].rooms['211']", hasSize(1)))
+                .andExpect(jsonPath("$.dates['" + DATE_2 + "'].rooms['211']", hasSize(0)));
+
+        // Resident 2 cancels their own reservation
+        mockMvc.perform(delete(API_URL)
+                        .with(authAs(resident2, Role.RESIDENT))
+                        .param("date", DATE_1.toString())
+                        .param("roomNumber", "211")
+                        .param("slotNumber", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("OPEN"));
+
+        // Staff cancels resident 1's accepted reservation
+        mockMvc.perform(delete(API_URL + "/staff")
+                        .with(authAs(staff, Role.STAFF))
+                        .param("residentId", resident1.toString())
+                        .param("date", DATE_1.toString())
+                        .param("roomNumber", "211")
+                        .param("slotNumber", "0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("OPEN"));
+    }
+
+    @Test
+    void shouldReturnBadRequestForInvalidPayloadOrDuplicateReservation() throws Exception {
+        UUID resident = seedResident("Jan", "Kowalski", "101A");
+
+        // Missing date in JSON body
+        mockMvc.perform(post(API_URL)
+                        .with(authAs(resident, Role.RESIDENT))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"roomNumber\":\"211\",\"slotNumber\":0}"))
+                .andExpect(status().isBadRequest());
+
+        // Negative slot number
+        LaundryReservationRequest negativeSlot = new LaundryReservationRequest(DATE_1, "211", -1);
+        mockMvc.perform(post(API_URL)
+                        .with(authAs(resident, Role.RESIDENT))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(negativeSlot)))
+                .andExpect(status().isBadRequest());
+
+        // Duplicate reservation for the same slot by the same resident
+        LaundryReservationRequest validReq = new LaundryReservationRequest(DATE_1, "211", 0);
+        mockMvc.perform(post(API_URL)
+                        .with(authAs(resident, Role.RESIDENT))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(validReq)))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post(API_URL)
+                        .with(authAs(resident, Role.RESIDENT))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(validReq)))
+                .andExpect(status().isBadRequest());
+    }
+}
