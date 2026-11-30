@@ -1,0 +1,26 @@
+function decodeJwtPayload(token: string): {
+  exp?: number;
+  role?: string;
+  userId?: string;
+} {
+  const part = token.split(".")[1];
+
+  if (!part) throw new Error("malformed jwt");
+
+  const json = atob(part.replace(/-/g, "+").replace(/_/g, "/"));
+  return JSON.parse(json);
+}
+
+export function jwtExpiryMs(token: string): number | null {
+  try {
+    const exp = decodeJwtPayload(token).exp;
+    if (typeof exp !== "number") return null;
+    return exp * 1000;
+  } catch {
+    return null;
+  }
+}
+export function isJwtExpired(token: string, nowMs = Date.now()) {
+  const expMs = jwtExpiryMs(token);
+  return expMs === null || expMs <= nowMs;
+}

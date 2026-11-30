@@ -16,6 +16,7 @@ export async function login(
       method: "POST",
       body: { email, password },
       signal: AbortSignal.timeout(8000),
+      ignoreUnauthorized: true,
     });
 
     if (res.status === 400 || res.status === 401) {
@@ -34,5 +35,8 @@ export async function login(
 }
 
 export async function logout() {
-  return apiFetch("/api/v1/auth/logout", { method: "POST" });
+  return apiFetch("/api/v1/auth/logout", {
+    method: "POST",
+    ignoreUnauthorized: true,
+  });
 }

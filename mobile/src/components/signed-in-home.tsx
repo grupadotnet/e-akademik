@@ -1,5 +1,5 @@
+import { useSession } from "@/features/user/use-session";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { useSession } from "@/features/user/providers/session-provider";
 
 export function SignedInHome() {
   const { signOut } = useSession();
