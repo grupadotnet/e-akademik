@@ -1,18 +1,19 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react-native";
-import { useSession } from "@/features/user/providers/session-provider";
 import { login } from "@/features/user/user-api";
 import { LoginForm } from "./login-form";
+import { useSession } from "@/features/user/use-session";
 
 jest.mock("@/features/user/user-api", () => ({
   login: jest.fn(),
 }));
 
-jest.mock("@/features/user/providers/session-provider", () => ({
+jest.mock("@/features/user/use-session", () => ({
   useSession: jest.fn(),
 }));
 
@@ -36,7 +37,9 @@ async function fill(email: string, password: string) {
 }
 
 async function submit() {
-  await fireEvent.press(screen.getByText("Log in"));
+  await act(async () => {
+    fireEvent.press(screen.getByText("Log in"));
+  });
 }
 
 test("asks for the email first when the whole form is empty", async () => {
@@ -120,7 +123,9 @@ test("disables the button while login is in flight", async () => {
   await fireEvent.press(screen.getByText("Logging in..."));
 
   expect(loginMock).toHaveBeenCalledTimes(1);
-  finish({ ok: true, token: "jwt-1" });
+  await act(async () => {
+    finish({ ok: true, token: "jwt-1" });
+  });
   await first;
   await waitFor(() => expect(signIn).toHaveBeenCalledWith("jwt-1"));
 });
