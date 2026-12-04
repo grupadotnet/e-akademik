@@ -1,4 +1,4 @@
-import { SessionProvider, useSession } from "@/features/user/providers/session-provider";
+import { useSession } from "@/features/user/use-session";
 import { Stack } from "expo-router";
 import { StyleSheet } from "react-native";
 
@@ -39,11 +39,7 @@ function RootStack() {
 }
 
 export default function RootLayout() {
-  return (
-    <SessionProvider>
-      <RootStack />
-    </SessionProvider>
-  );
+  return <RootStack />;
 }
 
 const styles = StyleSheet.create({

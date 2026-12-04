@@ -48,6 +48,7 @@ test("returns the token and posts the credentials", async () => {
     method: "POST",
     body: { email: "ada@example.com", password: "secret" },
     signal: expect.any(AbortSignal),
+    ignoreUnauthorized: true,
   });
 });
 

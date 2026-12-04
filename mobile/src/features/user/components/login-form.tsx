@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { login } from "@/features/user/user-api";
-import { useSession } from "@/features/user/providers/session-provider";
 import { loginSchema } from "../user-schema";
 import { z } from "zod/mini";
+import { useSession } from "../use-session";
 
 const messages = {
   bad_credentials: "Wrong email or password",
